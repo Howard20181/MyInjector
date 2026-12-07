@@ -36,6 +36,7 @@ import java.util.WeakHashMap
 
 class TgSettingsDialog(context: Context) : SettingDialog(context) {
     override val dialogTitle = "Telegram 设置"
+    override fun settingError(setting: SettingItem): String? = TelegramHandler.hookErrors[setting.key]
     override fun onSettingChanged(setting: SettingItem, newValue: Any?): Boolean {
         val settings = TelegramHandler.settings.toBuilder()
         val v = newValue as Boolean
@@ -89,6 +90,9 @@ class TgSettingsDialog(context: Context) : SettingDialog(context) {
 
             "addInfoContainer" ->
                 settings.addInfoContainer = v
+
+            "restoreOldBottomBar" ->
+                settings.restoreOldBottomBar = v
 
             "customMapPosition" ->
                 settings.customMapPosition = v
@@ -232,6 +236,11 @@ class TgSettingsDialog(context: Context) : SettingDialog(context) {
             }
 
             group("更改默认行为") {
+                toggle(
+                    "恢复旧版底栏布局",
+                    "restoreOldBottomBar",
+                    "底栏恢复为聊天、联系人、设置、个人资料；新闻可用时，将聊天列表三点菜单中的联系人替换为新闻；重启 Telegram 生效"
+                )
                 toggle(
                     "自动勾选删除",
                     "autoCheckDeleteMessageOption",
@@ -451,6 +460,13 @@ class TgSettingsDialog(context: Context) : SettingDialog(context) {
             "addInfoContainer" -> (setting as ToggleSetting).isChecked =
                 TelegramHandler.settings.addInfoContainer
 
+            "restoreOldBottomBar" -> (setting as ToggleSetting).apply {
+                val needed = needsRestoreOldBottomBar()
+                isChecked = needed && TelegramHandler.settings.restoreOldBottomBar
+                isEnabled = needed
+                if (!needed) summary = "当前版本无需该功能"
+            }
+
             "prohibitChannelSwitching" -> (setting as ToggleSetting).isChecked =
                 TelegramHandler.settings.prohibitChannelSwitching
 
@@ -563,7 +579,7 @@ class TgSettingsDialog(context: Context) : SettingDialog(context) {
             val newSummary = SpannableStringBuilder(setting.summary ?: "")
                 .apply { if (isNotEmpty()) append("\n") }
                 .append(
-                    "存在问题",
+                    "存在问题，点击查看详情",
                     ForegroundColorSpan(Color.RED),
                     Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                 )

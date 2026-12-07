@@ -139,3 +139,229 @@ dexsql 确认设置页 `v41.f0` 同时调用 `k51.C(CharSequence)` 和 `k51.u(Ch
 debug、release 构建通过。
 源码与日志保存在 `~/Documents/Codex/scratch/MyInjectorPriv/telegram-topic-switch/`。
 用户实测反馈话题上拉拦截有效。
+
+## Telegram 13.4.4（74071）显示消息 ID 适配
+
+从当前 ADB 设备提取官方 Play 版 base APK 和 arm64、xxhdpi split，保存在
+`~/Documents/Codex/scratch/MyInjectorPriv/telegram-13.4.4-show-msg-id/`。
+三个 APK 的 ZIP 校验通过，base APK 的 SHA-256 为
+`b34c7e7d6f399454bab514f5dcc8100b5826289d52bba9f61baaf981f1fc9389`。
+
+新版混淆了包名，`AndroidUtilities` 变成根包下的 `hl`。
+原规则要求包含 `%d GB` 的类必须位于 `org.telegram.messenger`，因此 `ShowMsgId.locateTimeWidth`
+解析 `dp(float)` 时找不到类。修改前在提取的 APK 上复现了同一错误。
+
+dexsql 确认 `%d GB` 同时出现在 `hl.j0(long, boolean, boolean)` 和另一处界面代码中。
+现在通过字符串、完整参数类型、返回值和 static 修饰符定位文件大小格式化方法，再取其声明类，
+不再依赖包名。签名对应官方 [AndroidUtilities.java 第 4006–4033 行](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/messenger/AndroidUtilities.java#L4006-L4033)。
+新版 `dp(float)` 为 `hl.M(float)`，仍读取 density、乘入参数并调用 `Math.ceil`。
+显示消息 ID 的时间测量方法定位为 `b92.Z2(zz6)`，现有文本和宽度处理不需要改动。
+失败项没有成功缓存，无需调整缓存版本。
+
+静态检查补齐 `ShowMsgId.onHook` 单独解析的 API：`messageOwner`、`getFromChatId` 和 `getDialogId`。
+官方 13.4.4、13.3.1、13.2.2、13.1.1（72371）、NaGram 12.10.3（1249）和 exteraGram 13.0.3
+均通过 `--feature ShowMsgId` 检查，debug、release 构建通过。
+已执行 `:app:installDebug`，将 `402-1417910` 安装到当前设备；用户实测显示消息 ID 已恢复。
+
+## Telegram 13.4.4（74071）默认隐藏电话号码适配
+
+沿用上节提取的 APK，静态检查复现 `ProfileActivityListAdapterOnBindViewHolder` 定位失败。
+新版 `bn8.t(c39, int)` 直接读取 `ProfileActivity.U2`（numberRow）和 `H3`（phoneRow），
+原来的合成 getter 已被内联，不能再查找和调用这些方法。
+
+现在沿用现有 DEX 寄存器扫描，通过 `NumberUnknown`、`PhoneMobile` 资源定位所在分支的
+行号比较，缓存比较中读取的字段，运行时直接读字段值。扫描器同时支持旧版合成 getter，
+因此不再保留固定指令窗口的识别方式。两处逻辑对应官方
+[ProfileActivity.java 第 13720 行](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java#L13720)
+和[第 13818 行](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java#L13818)。
+图标颜色仍通过 `msg_input_gift` 后的 `getThemedColor` 参数定位。
+
+初始化还会解析 `LocaleController.getString`，新版类名为根包下的 `v66`。
+保留 `YesterdayAtFormatted` 字符串锚点，移除该类定位中的旧包名限制。
+静态检查增加此功能运行时解析的 API，包括本地化方法和 `UserConfig.getClientUserId`。
+
+官方 13.4.4、13.3.1、13.2.2、13.1.1（72371）、NaGram 12.10.3（1249）和 exteraGram 13.0.3
+均通过 `HidePhoneNumber` 与 `ShowMsgId` 静态检查，debug、release 构建通过。
+已执行 `:app:installDebug` 安装到当前设备，用户已确认修复有效。
+分析源码与日志保存在 `~/Documents/Codex/scratch/MyInjectorPriv/telegram-13.4.4-hide-phone/`。
+
+## Telegram 13.4.4（74071）发送者历史消息适配
+
+从当前设备提取日志，静态检查复现初始化失败。
+`AnchoredSearchDeobf.kt:53` 找不到搜索列表的 `findViewByPosition(int)`。
+新版将 LinearLayoutManager 的实现合并进父类 LayoutManager，分别混淆为 `g06` 和 `n29`。
+现在先查原声明类，缺失时查父类，并要求方法读取 View 的位置，排除同签名的 `getChildAt`。
+对应官方 [LinearLayoutManager.java 第 407 行](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/androidx/recyclerview/widget/LinearLayoutManager.java#L407)。
+
+官方 13.4.4、13.3.1、13.2.2、13.1.1（72371）及 NaGram 12.10.3（1249）的历史消息、
+搜索列表/状态/控件和共用消息菜单检查通过，debug、release 构建通过。
+exteraGram 13.0.3 的两处搜索列表/状态失败在修改前也可复现，单独保留基线日志。
+设备日志、源码和检查结果保存在 `~/Documents/Codex/scratch/MyInjectorPriv/telegram-13.4.4-message-menu/`。
+
+## Telegram 13.4.4（74071）复读消息适配
+
+设备日志显示复读初始化卡在发送参数类定位。
+`SendMessageChatArguments`、`ChatObject`、`UserObject` 和相册分组的定位仍依赖旧包名。
+移除这些位置的包名条件，同时用发送方法参数、User 参数方法、按索引取消息的方法区分类似类，
+防止选中结构相似的 protobuf 类或聊天字段。新版发送参数类为 `uz9`，相册分组为 `uz6`。
+
+复读点击路径也改为使用实际解析出的成员：
+
+- 发送权限方法按完整参数类型定位，再按运行时签名排列实参。`canSendAnyMedia` 使用官方
+  [ChatObject.java 第 123 行](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/messenger/ChatObject.java#L123)
+  的七种媒体权限组合，支持该方法被内联的版本。
+- 消息 ID、贴纸/动画表情判断、媒体与文档读取均使用解析后的方法，骰子判断沿用原方法对媒体类型的检查。
+- 文字工厂新版为 `h2a.a(long, String)`，按实际签名传入文字和会话 ID。
+  从完整工厂的参数写入定位通知、链接预览、回复和实体字段；按类型定位聊天参数与建议参数，
+  再从发送方法调用 `applyMonoForumPeerId` 时传入的字段定位 `monoForumPeer`。
+  实现依据官方 [SendMessagesHelper.java 第 12398 行](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java#L12398)
+  及[第 12458 行](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java#L12458)。
+
+静态检查补充复读运行时 API，现有 21 个权限场景和权限变化检查通过，测试也覆盖权限方法的参数调换。
+官方 13.4.4、13.3.1、13.2.2、13.1.1（72371）及 NaGram 12.10.3（1249）均通过本次九项回归：
+历史消息、搜索列表/状态/控件、复读、复读权限、共用消息菜单、显示消息 ID、隐藏电话号码。
+exteraGram 13.0.3 的两处搜索列表/状态失败在修改前也可复现，单独保留基线日志；其复读检查通过。
+debug、release 构建通过，已执行 `:app:installDebug` 安装到当前设备，实际菜单操作待重启宿主验证。
+设备日志和分析文件保存在
+`~/Documents/Codex/scratch/MyInjectorPriv/telegram-13.4.4-message-menu/`。
+
+## Telegram 13.4.4（74071）hashtag 默认搜索本频道适配
+
+设备日志显示 `DefaultSearchTab` 在 `ChatActivityDefaultSearchPage` 查询时报 `NoResultException`，
+修改前的静态检查复现同一错误。新版 R8 将 `defaultSearchPage` 从 int 压缩为 byte，
+实际字段为 `rr1.G1:B`；旧版如 13.3.1 仍为 int。
+
+字段定位改为接受 int 或 byte，仍要求它由 hashtag 搜索入口写入。
+运行时按实际类型调用 `Field.setInt` 或 `Field.setByte` 写入本频道页索引 0，
+保留原有标签切换拦截。源码对应官方
+[ChatActivity.java 第 36890 行](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java#L36890)
+及[第 36922 行](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java#L36922)。
+
+静态检查增加两项关联验证：默认页字段同时传入 `scrollToTab` 的两个参数；
+选中标签字段与 `getCurrentPosition` 读取的字段相同。
+官方 13.4.4、13.3.1、13.2.2、13.1.1（72371）、NaGram 12.10.3（1249）及 exteraGram 13.0.3
+均通过 `DefaultSearchTab` 静态回归，debug、release 构建通过。
+已执行 `:app:installDebug` 安装到当前设备，实际 hashtag 搜索效果待重启宿主验证。
+日志、源码和检查结果保存在 `~/Documents/Codex/scratch/MyInjectorPriv/telegram-13.4.4-hashtag/`。
+
+## Telegram 13.4.4（74071）使用系统 emoji 适配
+
+设备日志显示 `UseSystemEmoji` 在 `findSystemEmoji` 解析 Emoji 类时失败，静态检查复现同一错误。
+新版 Emoji、EmojiData 分别混淆为根包下的 `vq3`、`ps3`，原查询仍要求旧 messenger 包名。
+两处类定位移除包名限制；`emojis2` 同时出现在表情面板 `ux3` 中，额外要求 Emoji 的父类为 Object，
+排除继承 FrameLayout 的面板。该键对应官方
+[Emoji.java 第 951 行](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/messenger/Emoji.java#L951)
+及[第 996 行](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/messenger/Emoji.java#L996)。
+
+新版 SimpleEmojiDrawable 为 `uq3`，仍包含 info、invert、Paint 和 Rect 四个字段，
+现有绘制方法、字号和 emoji 数据索引查询均能继续使用。
+exteraGram 的该类额外包含 TextPaint，原排除字段类型的规则会误把它作为 info 候选；
+现在优先使用保留的 `info` 字段名，混淆版本沿用原类型查询。
+当前设备 `/system/fonts/NotoColorEmoji.ttf` 存在且可读。
+
+官方 13.4.4、13.3.1、13.2.2、13.1.1（72371）、NaGram 12.10.3（1249）及 exteraGram 13.0.3
+均通过 `UseSystemEmoji` 静态检查，debug、release 构建通过。
+已执行 `:app:installDebug` 安装到当前设备，实际系统 emoji 绘制效果待重启宿主验证。
+源码、日志及检查结果保存在 `~/Documents/Codex/scratch/MyInjectorPriv/telegram-13.4.4-system-emoji/`。
+
+## Telegram 13.4.4（74071）群信息查询适配
+
+在当前 APK 上复现 `findInfoContainer` 的 `NoSuchElementException`，与错误栈一致。
+失败位置是成员列表“完成”按钮的定位：旧规则只接受 `createDoneButton(String)`，
+新版 R8 内联简化重载后，实际调用 `pea.C(int, String, rea, qea)`，
+其中额外参数为按钮 ID、样式和形状。对应官方
+[SimpleActionBar.java 第 1243 行](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/SimpleActionBar.java#L1243)
+及[第 1248 行](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/SimpleActionBar.java#L1248)。
+
+现在通过 SimpleActionBar 接收者、“保存”本地化资源和 View 按钮返回类型识别调用，
+不再限制参数列表；再从该方法中读取的唯一同类型字段定位按钮。
+新版结果为 `pea.n:sea`，所属对象仍由 BaseFragment 的 `simpleActionBar` 字段取得。
+调用位置见官方 [ChatUsersActivity.java 第 735 行](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/ChatUsersActivity.java#L735)。
+
+静态检查补齐初始化时单独解析的 `ChatObject.isChannel` 和本地化 API。
+官方 13.4.4、13.3.1、13.2.2、13.1.1（72371）、NaGram 12.10.3（1249）及 exteraGram 13.0.3
+均通过 `AddInfoContainer` 和 `AddSubItemChannel` 检查，debug、release 构建通过。
+已执行 `:app:installDebug` 安装到当前设备，实际群信息入口及成员列表效果待重启宿主验证。
+错误栈、源码和检查结果保存在 `~/Documents/Codex/scratch/MyInjectorPriv/telegram-13.4.4-group-info/`。
+
+## Telegram 13.4.4（74071）剩余功能适配
+
+设备日志剩余 6 项初始化失败，全量静态检查另发现默认发送高清图像失败。
+日志和检查结果统一保存在 `~/Documents/Codex/scratch/MyInjectorPriv/telegram-13.4.4-remaining/`。
+
+### 修复无障碍节点类名
+
+移除提供器类名必须位于 `org.telegram` 的条件，改为要求其持有所属 View。
+新版选中聊天消息和通话按钮的提供器 `i82`、`j4`，排除只保存 Object 的 AndroidX 通用包装器。
+官方 13.4.4、13.3.1、13.2.2、13.1.1、NaGram 12.10.3 和 exteraGram 13.0.3 静态检查通过。
+
+### 头像列表默认当前头像
+
+ImageLocation 已改为根包下的 `dj5`。保留 `[richmedia] strippedKey=` 字符串锚点，移除旧包名限制。
+头像图片位置、切页、照片 ID 与当前照片匹配的原有逻辑不需要改动，六个 APK 静态回归通过。
+该类也供头像模糊适配使用，其后续独立失败继续单独检查。
+
+### 贴纸加载保护
+
+FileLoadOperation 的 volatile 状态被 R8 压缩为 byte，旧规则只接受 int，导致连同加载操作字段一起定位失败。
+现在两处均接受 int 或 byte，仍要求 volatile；运行时 `Field.getInt` 可读取并拓宽 byte，监视和取消逻辑不变。
+官方六个 APK 静态回归通过，源字段见本次保存的 `FileLoadOperation.java:219`。
+
+### 默认发送高清图像
+
+PhotoEntry 已混淆为 `oj6`，原包名限制失效。字符串 `MotionPhotoXmpParser` 也被两个媒体解析器使用，
+现在再要求父类包含 Boolean 编辑状态字段以定位图片条目，保留既有高清设置和隐藏角标逻辑。
+静态检查补充构造/重置及视频判断所需的运行时 API，六个 APK 均通过。
+
+### 链接修复对话框
+
+AlertDialog 中性按钮文字字段被 R8 从 CharSequence 收窄为 String，原类型查询失效。
+现在允许这两种字段类型；写入的 fix 标题仍是 String，无需改动按钮回调或正文标记逻辑。
+六个 APK 静态回归通过。
+
+### 保存限时媒体
+
+新版 PhotoViewer 的图片切换方法从 `(int, boolean, boolean, boolean)` 调换为 `(boolean, boolean, boolean, int)`。
+保留 noforwards 字段及 AttachDocument 资源锚点，改为核对参数类型集合；拦截回调不读取参数，无需修改保存逻辑。
+六个 APK 的成员定位及模糊预览、文件路径运行时 API 检查通过。
+
+### 关闭资料页头像模糊
+
+共用 ImageLocation 查询修复后，继续定位出 `playProfileAnimation` 被 R8 压缩为 byte（`ProfileActivity.J1:B`）。
+候选状态字段改为接受 int 或 byte，运行时通过 Number 转为 Int，避免把 Byte 强转 Int 导致绘制回调失败。
+六个 APK 的模糊相关成员、按钮和音乐背景画笔检查通过。
+
+本轮最终对官方 13.4.4 执行全量静态检查：44 项通过、0 项失败，包含之前修复的功能和运行时 API 检查。
+debug、release 构建通过。本轮七项失败功能均已逐项修复，具体交互效果统一在设备验收。
+已安装整合 debug 版并冷启动 Telegram，设备日志确认完成反混淆缓存写入，当前启用功能无 Hook 初始化失败。
+默认发送高清图像在设备上未开启，其适配已通过静态检查。
+
+## 恢复旧版底栏布局
+
+新增独立开关 `restoreOldBottomBar`，默认关闭，重启 Telegram 生效。
+启用后底栏固定为聊天、联系人、设置、个人资料；当当前账号原本可用新闻时，
+将聊天列表三点菜单中原有联系人条目替换为新闻，使用频道图标并打开同账号的原生 NewsActivity。
+新闻不可用时保留该菜单的联系人条目。
+
+仅在 MainTabsActivity 构造与 `checkOptionalTabs` 更新期间，让 `newsFeedAllowed` 返回 false，
+避免影响新闻页面和频道中的新闻操作。`callsTabShown` 返回 false，确保第三项始终为设置，
+并避免菜单再添加重复的设置入口。通过本地化资源定位菜单条目，只替换原条目的图标、文字和点击回调，
+位置及其他菜单项沿用 Telegram 原生逻辑。
+源码依据为官方 [MainTabsActivity.java:170](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java#L170)、
+[MainTabsActivity.java:1083](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java#L1083)
+和 [DialogsActivity.java:13662](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java#L13662)。
+
+13.4.4 的 MainTabsActivity、NewsActivity 分别定位为 `he6`、`ph7`，
+新闻与通话判断为 `e87.E3()`、`e87.w()`，菜单条目方法为 `wp5.b(int, CharSequence, Runnable, boolean)`。
+设置字段使用 protobuf 编号 45，保留已回退功能 galleryGetContent 的编号 44，避免误读旧配置。
+
+官方 13.4.4 全量静态检查 45 项通过，debug、release 构建通过。
+已安装 debug 并开启本功能，其他设置保持原值。分析和检查文件位于
+`~/Documents/Codex/scratch/MyInjectorPriv/telegram-13.4.4-old-bottom-bar/`。
+开启后冷启动，设备日志确认本功能初始化成功，无 Hook 错误。
+用户已在设备上验收，确认功能可用。
+
+通过 APK 中 NewsTitle 和主底栏资源判断该功能是否适用，不依赖账号当前能否使用新闻。
+缺少这些资源的旧版显示“当前版本无需该功能”，开关置灰并显示为关闭，实际不安装 Hook。
+即使设置文件中保留开启状态也不会生效；保留配置以便以后升级后使用。
+13.3.1、13.2.2、13.1.1、NaGram 12.10.3、exteraGram 13.0.3 均跳过定位且不报错，13.4.4 仍正常定位。
