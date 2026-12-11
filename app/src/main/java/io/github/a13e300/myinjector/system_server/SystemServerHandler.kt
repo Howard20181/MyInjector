@@ -10,6 +10,7 @@ import android.os.IBinder
 import android.os.ServiceManager
 import android.view.View
 import android.view.WindowInsetsController
+import android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
 import io.github.a13e300.myinjector.SystemServerConfig
 import io.github.a13e300.myinjector.arch.IHook
 import io.github.a13e300.myinjector.arch.call
@@ -149,20 +150,20 @@ class SystemServerHandler : IHook() {
     }
 
     private fun hookFixSync() = runCatching {
-        // https://cs.android.com/android/platform/superproject/main/+/main:frameworks/base/services/core/java/com/android/server/wm/WindowState.java;l=5756;drc=4eb30271c338af7ee6abcbd2b7a9a0721db0595b
-        // some gone accessibility windows does not get synced
+        // https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/wm/WindowState.java#6017
+        // Hidden overlays share a token with visible ones and may still be visible-requested.
+        // Use base type to include child windows of accessibility overlays.
+        // They cannot draw, so do not wait for them. Keep sync state in case they become visible.
         findClass("com.android.server.wm.WindowState")
-        .hookAllBefore("isSyncFinished") { param ->
-            if (!config.fixSync) return@hookAllBefore
-            if (param.thisObject.getObj(
-                    "mViewVisibility"
-                ) != View.VISIBLE
-                && param.thisObject.getObj("mActivityRecord") == null
-            ) {
-                // XposedBridge.log("no wait on " + param.thisObject);
-                param.result = true
+            .hookAllBefore("isSyncFinished") { param ->
+                if (!config.fixSync) return@hookAllBefore
+                val window = param.thisObject
+                if (window.getObjAs<Int>("mViewVisibility") != View.VISIBLE
+                    && window.call("getBaseType") == TYPE_ACCESSIBILITY_OVERLAY
+                ) {
+                    param.result = true
+                }
             }
-        }
     }.onFailure {
         logE("hookFixSync: ", it)
     }
